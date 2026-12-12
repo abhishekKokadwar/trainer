@@ -109,6 +109,9 @@ if [ "${CLUSTER_TYPE}" = "gpu" ]; then
   done
   kubectl get pods -n gpu-operator
   kubectl get nodes -o=custom-columns=NAME:.metadata.name,GPU:'.status.allocatable.nvidia\.com/gpu'
+elif ${KIND} get clusters | grep -qx "${CLUSTER_NAME}"; then
+  # hack/e2e-upgrade.sh creates the cluster and installs the last release first.
+  echo "Reuse existing Kind cluster ${CLUSTER_NAME}"
 else
   echo "Create Kind cluster"
   ${KIND} create cluster --name "${CLUSTER_NAME}" --image "${KIND_NODE_VERSION}"
@@ -213,7 +216,10 @@ EOF
   kubectl apply --server-side -k "${E2E_MANIFESTS_DIR}"
 
   echo "Wait for Kubeflow Trainer to be ready"
-  (kubectl wait deploy/kubeflow-trainer-controller-manager --for=condition=available -n ${NAMESPACE} --timeout ${TIMEOUT} &&
+  # rollout status, not wait --for=condition=available: on an upgrade the old
+  # Deployment is already available, and the old Pods must be gone before we go on.
+  (kubectl rollout status deploy/kubeflow-trainer-controller-manager -n ${NAMESPACE} --timeout ${TIMEOUT} &&
+    kubectl rollout status deploy/jobset-controller-manager -n ${NAMESPACE} --timeout ${TIMEOUT} &&
     kubectl wait pods --for=condition=ready -n ${NAMESPACE} --timeout ${TIMEOUT} --all) ||
     (
       echo "Failed to wait until Kubeflow Trainer is ready" &&
