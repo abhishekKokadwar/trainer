@@ -32,6 +32,8 @@ setup_container_runtime
 # Configure variables.
 export CLUSTER_TYPE=${CLUSTER_TYPE:-"cpu"}
 INSTALL_METHOD=${INSTALL_METHOD:-kustomize}
+# Set to false to load only the controller and DeepSpeed images (used by e2e-upgrade.sh).
+LOAD_RUNTIME_IMAGES=${LOAD_RUNTIME_IMAGES:-true}
 KIND=${KIND:-./bin/kind}
 KIND_NODE_VERSION=kindest/node:v${K8S_VERSION}
 NAMESPACE="kubeflow-system"
@@ -151,22 +153,24 @@ ${CONTAINER_RUNTIME} build . -f cmd/trainer-controller-manager/Dockerfile -t ${C
 echo "Build DeepSpeed runtime image"
 ${CONTAINER_RUNTIME} build . -f cmd/runtimes/deepspeed/Dockerfile -t ${DEEPSPEED_RUNTIME_CI_IMAGE}
 
-echo "Pull JAX runtime image"
-${CONTAINER_RUNTIME} pull ${JAX_RUNTIME_IMAGE}
-
 echo "Load common Kubeflow Trainer and Runtime images into Kind"
 load_image_to_kind "${CONTROLLER_MANAGER_CI_IMAGE}" "${CLUSTER_NAME}"
 load_image_to_kind "${DEEPSPEED_RUNTIME_CI_IMAGE}" "${CLUSTER_NAME}"
-load_image_to_kind "${JAX_RUNTIME_IMAGE}" "${CLUSTER_NAME}"
 
-if [ "${CLUSTER_TYPE}" = "gpu" ]; then
+if [ "${LOAD_RUNTIME_IMAGES}" != "true" ]; then
+  echo "Skip the other runtime images"
+elif [ "${CLUSTER_TYPE}" = "gpu" ]; then
   ${CONTAINER_RUNTIME} build . -f cmd/initializers/dataset/Dockerfile -t ${DATASET_INITIALIZER_CI_IMAGE}
   ${CONTAINER_RUNTIME} build . -f cmd/initializers/model/Dockerfile -t ${MODEL_INITIALIZER_CI_IMAGE}
   ${CONTAINER_RUNTIME} build . -f cmd/trainers/torchtune/Dockerfile -t ${TRAINER_CI_IMAGE}
   echo "Build MLX runtime image"
   ${CONTAINER_RUNTIME} build . -f cmd/runtimes/mlx/Dockerfile -t ${MLX_RUNTIME_CI_IMAGE}
 
+  echo "Pull JAX runtime image"
+  ${CONTAINER_RUNTIME} pull ${JAX_RUNTIME_IMAGE}
+
   echo "Load GPU runtime images into Kind"
+  load_image_to_kind "${JAX_RUNTIME_IMAGE}" "${CLUSTER_NAME}"
   load_image_to_kind "${DATASET_INITIALIZER_CI_IMAGE}" "${CLUSTER_NAME}"
   load_image_to_kind "${MODEL_INITIALIZER_CI_IMAGE}" "${CLUSTER_NAME}"
   load_image_to_kind "${TRAINER_CI_IMAGE}" "${CLUSTER_NAME}"
@@ -181,7 +185,11 @@ else
   echo "Pull Torch distributed runtime image"
   ${CONTAINER_RUNTIME} pull ${TORCH_DISTRIBUTED_IMAGE}
 
+  echo "Pull JAX runtime image"
+  ${CONTAINER_RUNTIME} pull ${JAX_RUNTIME_IMAGE}
+
   echo "Load CPU runtime images into Kind"
+  load_image_to_kind "${JAX_RUNTIME_IMAGE}" "${CLUSTER_NAME}"
   load_image_to_kind "${XGBOOST_RUNTIME_CI_IMAGE}" "${CLUSTER_NAME}"
   load_image_to_kind "${OPTUNA_SUGGESTION_IMAGE}" "${CLUSTER_NAME}"
   load_image_to_kind "${TORCH_DISTRIBUTED_IMAGE}" "${CLUSTER_NAME}"
