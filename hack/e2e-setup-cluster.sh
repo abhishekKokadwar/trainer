@@ -53,7 +53,8 @@ print_cluster_info() {
   kubectl cluster-info
   kubectl get nodes
   kubectl get pods -n ${NAMESPACE}
-  kubectl describe pod -n ${NAMESPACE}
+  # Debug output only: a Pod deleted mid-describe (e.g. after an upgrade) must not fail the run.
+  kubectl describe pod -n ${NAMESPACE} || true
 }
 
 # ==========================================
