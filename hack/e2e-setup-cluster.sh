@@ -226,9 +226,9 @@ EOF
   echo "Wait for Kubeflow Trainer to be ready"
   # rollout status, not wait --for=condition=available: on an upgrade the old
   # Deployment is already available, and the old Pods must be gone before we go on.
+  # No `kubectl wait pods --all`: it can catch a terminating old Pod and time out.
   (kubectl rollout status deploy/kubeflow-trainer-controller-manager -n ${NAMESPACE} --timeout ${TIMEOUT} &&
-    kubectl rollout status deploy/jobset-controller-manager -n ${NAMESPACE} --timeout ${TIMEOUT} &&
-    kubectl wait pods --for=condition=ready -n ${NAMESPACE} --timeout ${TIMEOUT} --all) ||
+    kubectl rollout status deploy/jobset-controller-manager -n ${NAMESPACE} --timeout ${TIMEOUT}) ||
     (
       echo "Failed to wait until Kubeflow Trainer is ready" &&
         kubectl get pods -n ${NAMESPACE} &&
