@@ -261,6 +261,11 @@ EOF
     newTag: "${CI_IMAGE_TAG}"
 EOF
 
+  # Retry: right after an upgrade the webhook Service can still point at the old Pod.
+  for _ in 1 2 3 4 5; do
+    kubectl apply --server-side -k "${E2E_RUNTIMES_DIR}" && break
+    sleep 10
+  done
   kubectl apply --server-side -k "${E2E_RUNTIMES_DIR}" || (
     kubectl logs -n ${NAMESPACE} -l app.kubernetes.io/name=trainer &&
       print_cluster_info &&
