@@ -34,6 +34,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/util/validation/field"
+	batchv1ac "k8s.io/client-go/applyconfigurations/batch/v1"
 	corev1ac "k8s.io/client-go/applyconfigurations/core/v1"
 	metav1ac "k8s.io/client-go/applyconfigurations/meta/v1"
 	"k8s.io/utils/ptr"
@@ -629,7 +630,65 @@ func (j *JobSet) Build(ctx context.Context, info *runtime.Info, trainJob *traine
 			WithController(true).
 			WithBlockOwnerDeletion(true))
 
+	if oldJobSet != nil {
+		return []apiruntime.ApplyConfiguration{&runtime.FieldManagerApply{
+			ApplyConfiguration: mutableJobSet(jobSet, oldJobSet),
+			FieldManager:       MutableFieldManager,
+		}}, nil
+	}
+
 	return []apiruntime.ApplyConfiguration{jobSet}, nil
+}
+
+// MutableFieldManager is the field manager that updates an existing JobSet.
+const MutableFieldManager = "trainer-mutable"
+
+// mutableJobSet returns what Trainer applies to a JobSet that already exists:
+// the JobSet labels and annotations, spec.suspend and, for each replicatedJob
+// the JobSet was created with, the pod template fields JobSet allows to change
+// on a suspended JobSet (labels, annotations, nodeSelector, tolerations and
+// schedulingGates). Everything else
+// keeps the value the JobSet was created with, so a Trainer upgrade does not
+// change existing jobs and is not rejected as an immutable field change.
+// The JobSet is created by the "trainer" field manager, so these fields are
+// applied by MutableFieldManager: applying only them as "trainer" would remove
+// every other field "trainer" set at creation.
+func mutableJobSet(desired *jobsetv1alpha2ac.JobSetApplyConfiguration, oldJobSet *jobsetv1alpha2.JobSet) *jobsetv1alpha2ac.JobSetApplyConfiguration {
+	existing := sets.New[string]()
+	for _, rJob := range oldJobSet.Spec.ReplicatedJobs {
+		existing.Insert(rJob.Name)
+	}
+	spec := jobsetv1alpha2ac.JobSetSpec()
+	spec.Suspend = desired.Spec.Suspend
+	for _, rJob := range desired.Spec.ReplicatedJobs {
+		if rJob.Name == nil || !existing.Has(*rJob.Name) ||
+			rJob.Template == nil || rJob.Template.Spec == nil || rJob.Template.Spec.Template == nil {
+			continue
+		}
+		pod := rJob.Template.Spec.Template
+		mutablePod := corev1ac.PodTemplateSpec()
+		if pod.ObjectMetaApplyConfiguration != nil {
+			mutablePod.ObjectMetaApplyConfiguration = &metav1ac.ObjectMetaApplyConfiguration{
+				Labels:      pod.Labels,
+				Annotations: pod.Annotations,
+			}
+		}
+		if pod.Spec != nil {
+			mutablePod.Spec = &corev1ac.PodSpecApplyConfiguration{
+				NodeSelector:    pod.Spec.NodeSelector,
+				Tolerations:     pod.Spec.Tolerations,
+				SchedulingGates: pod.Spec.SchedulingGates,
+			}
+		}
+		spec.WithReplicatedJobs(jobsetv1alpha2ac.ReplicatedJob().
+			WithName(*rJob.Name).
+			WithTemplate(batchv1ac.JobTemplateSpec().
+				WithSpec(batchv1ac.JobSpec().
+					WithTemplate(mutablePod))))
+	}
+	jobSet := jobsetv1alpha2ac.JobSet(oldJobSet.Name, oldJobSet.Namespace).WithSpec(spec)
+	jobSet.Labels, jobSet.Annotations = desired.Labels, desired.Annotations
+	return jobSet
 }
 
 func (j *JobSet) Status(ctx context.Context, trainJob *trainer.TrainJob) (*trainer.TrainJobStatus, error) {
