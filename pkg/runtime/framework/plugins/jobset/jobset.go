@@ -529,6 +529,12 @@ func (j *JobSet) Build(ctx context.Context, info *runtime.Info, trainJob *traine
 		}
 		oldJobSet = nil
 	}
+	// A JobSet with this name that the TrainJob does not control belongs to a deleted
+	// TrainJob of the same name and is waiting for garbage collection. Leave it alone:
+	// the JobSet is created for this TrainJob once the old one is gone.
+	if oldJobSet != nil && !metav1.IsControlledBy(oldJobSet, trainJob) {
+		return nil, nil
+	}
 	if oldJobSet != nil &&
 		!ptr.Deref(trainJob.Spec.Suspend, false) &&
 		!ptr.Deref(oldJobSet.Spec.Suspend, false) {

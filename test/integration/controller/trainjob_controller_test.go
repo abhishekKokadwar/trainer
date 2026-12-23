@@ -405,6 +405,16 @@ var _ = ginkgo.Describe("TrainJob controller", ginkgo.Ordered, func() {
 				gomega.Expect(k8sClient.Create(ctx, trainingRuntime)).Should(gomega.Succeed())
 				gomega.Expect(k8sClient.Create(ctx, trainJob)).Should(gomega.Succeed())
 
+				ginkgo.By("Making the TrainJob the controller of the JobSet, as the older Trainer did")
+				gomega.Eventually(func(g gomega.Gomega) {
+					jobSet := &jobsetv1alpha2.JobSet{}
+					g.Expect(k8sClient.Get(ctx, trainJobKey, jobSet)).Should(gomega.Succeed())
+					jobSet.OwnerReferences = []metav1.OwnerReference{
+						*metav1.NewControllerRef(trainJob, trainer.SchemeGroupVersion.WithKind(trainer.TrainJobKind)),
+					}
+					g.Expect(k8sClient.Update(ctx, jobSet)).Should(gomega.Succeed())
+				}, util.Timeout, util.Interval).Should(gomega.Succeed())
+
 				ginkgo.By("Only the mutable fields should be updated, including the removal of the ones set at creation")
 				gomega.Eventually(func(g gomega.Gomega) {
 					jobSet := &jobsetv1alpha2.JobSet{}

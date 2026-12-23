@@ -30,6 +30,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	apiruntime "k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	batchv1ac "k8s.io/client-go/applyconfigurations/batch/v1"
 	corev1ac "k8s.io/client-go/applyconfigurations/core/v1"
@@ -3804,6 +3805,30 @@ func suspendedNodeJobSet(pod corev1.PodTemplateSpec) *jobsetv1alpha2.JobSet {
 	}
 }
 
+// nodeInfo returns runtime info with one "node" replicatedJob.
+func nodeInfo() *runtime.Info {
+	return &runtime.Info{
+		Labels:      map[string]string{},
+		Annotations: map[string]string{},
+		TemplateSpec: runtime.TemplateSpec{
+			PodSets: []runtime.PodSet{{Name: constants.Node, Count: ptr.To[int32](1)}},
+			ObjApply: jobsetv1alpha2ac.JobSetSpec().WithReplicatedJobs(
+				jobsetv1alpha2ac.ReplicatedJob().WithName(constants.Node).WithTemplate(batchv1ac.JobTemplateSpec().
+					WithSpec(batchv1ac.JobSpec().WithTemplate(corev1ac.PodTemplateSpec().
+						WithSpec(corev1ac.PodSpec().WithContainers(corev1ac.Container().WithName(constants.Node))))))),
+		},
+		Scheduler: &runtime.Scheduler{PodLabels: map[string]string{}, PodAnnotations: map[string]string{}},
+	}
+}
+
+// jobSetOwnedBy returns a "node" JobSet controlled by the TrainJob with the given UID.
+func jobSetOwnedBy(uid string, suspend bool) *jobsetv1alpha2.JobSet {
+	jobSet := suspendedNodeJobSet(corev1.PodTemplateSpec{})
+	jobSet.OwnerReferences[0].UID = types.UID(uid)
+	jobSet.Spec.Suspend = ptr.To(suspend)
+	return jobSet
+}
+
 // mutableNodeJobSet returns what Build applies to an existing JobSet with one
 // "node" replicatedJob: only spec.suspend and the mutable pod template fields.
 func mutableNodeJobSet(suspend bool, pod corev1.PodTemplateSpec) *jobsetv1alpha2.JobSet {
@@ -3878,6 +3903,16 @@ func TestBuild(t *testing.T) {
 					},
 				}),
 			},
+		},
+		"JobSet of a deleted TrainJob with the same name is not resumed by the replacement": {
+			info:     nodeInfo(),
+			trainJob: utiltesting.MakeTrainJobWrapper(metav1.NamespaceDefault, "test-job").UID("new-uid").Suspend(false).Obj(),
+			objs:     []client.Object{jobSetOwnedBy("old-uid", true)},
+		},
+		"JobSet of a deleted TrainJob with the same name is not suspended by the replacement": {
+			info:     nodeInfo(),
+			trainJob: utiltesting.MakeTrainJobWrapper(metav1.NamespaceDefault, "test-job").UID("new-uid").Suspend(true).Obj(),
+			objs:     []client.Object{jobSetOwnedBy("old-uid", false)},
 		},
 		"existing suspended JobSet does not gain a replicatedJob added after it was created": {
 			info: &runtime.Info{
@@ -3967,7 +4002,13 @@ func TestBuild(t *testing.T) {
 				Obj(),
 			objs: []client.Object{
 				&jobsetv1alpha2.JobSet{
-					ObjectMeta: metav1.ObjectMeta{Name: "test-job", Namespace: metav1.NamespaceDefault},
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "test-job",
+						Namespace: metav1.NamespaceDefault,
+						OwnerReferences: []metav1.OwnerReference{
+							{APIVersion: trainer.GroupVersion.String(), Kind: trainer.TrainJobKind, Name: "test-job", Controller: ptr.To(true)},
+						},
+					},
 					Spec: jobsetv1alpha2.JobSetSpec{
 						Suspend: ptr.To(true),
 						ReplicatedJobs: []jobsetv1alpha2.ReplicatedJob{{
