@@ -240,8 +240,10 @@ func (r *TrainJobReconciler) Generic(e event.TypedGenericEvent[*trainer.TrainJob
 	return true
 }
 
-// resumePending checks the child on reconciliation errors only. A later resource
-// can fail after the JobSet has already resumed, in which case its deadline runs.
+// resumePending reports whether the TrainJob is resumed but its JobSet is still
+// suspended, so the deadline should not start yet. It is only called after a
+// reconciliation error: a later resource can fail after the JobSet has already
+// resumed, and then the deadline runs.
 func (r *TrainJobReconciler) resumePending(ctx context.Context, trainJob *trainer.TrainJob) bool {
 	if ptr.Deref(trainJob.Spec.Suspend, false) || !meta.IsStatusConditionTrue(trainJob.Status.Conditions, trainer.TrainJobSuspended) {
 		return false
@@ -257,7 +259,8 @@ func (r *TrainJobReconciler) resumePending(ctx context.Context, trainJob *traine
 		// The original reconciliation error already triggers a retry.
 		return true
 	}
-	return !metav1.IsControlledBy(jobSet, trainJob) || ptr.Deref(jobSet.Spec.Suspend, false)
+	// A JobSet that the TrainJob does not control is not resuming for it either.
+	return metav1.IsControlledBy(jobSet, trainJob) && ptr.Deref(jobSet.Spec.Suspend, false)
 }
 
 func (r *TrainJobReconciler) setSuspendedCondition(trainJob *trainer.TrainJob) {
@@ -265,10 +268,11 @@ func (r *TrainJobReconciler) setSuspendedCondition(trainJob *trainer.TrainJob) {
 	switch {
 	case ptr.Deref(trainJob.Spec.Suspend, false):
 		newCond = metav1.Condition{
-			Type:    trainer.TrainJobSuspended,
-			Status:  metav1.ConditionTrue,
-			Message: constants.TrainJobSuspendedMessage,
-			Reason:  trainer.TrainJobSuspendedReason,
+			Type:               trainer.TrainJobSuspended,
+			Status:             metav1.ConditionTrue,
+			Message:            constants.TrainJobSuspendedMessage,
+			Reason:             trainer.TrainJobSuspendedReason,
+			LastTransitionTime: metav1.NewTime(r.clock.Now()),
 		}
 	case meta.IsStatusConditionTrue(trainJob.Status.Conditions, trainer.TrainJobSuspended):
 		newCond = metav1.Condition{
